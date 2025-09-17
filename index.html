@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Японские кроссворды — Nonogram (JS)</title>
+  <style>
+    :root{ --bg:#0f1724; --panel:#0b1220; --accent:#60a5fa; --cell:#e6eef8; --filled:#0b3b4a; --cross:#d53f3f }
+    *{box-sizing:border-box}
+    body{font-family:Inter,Segoe UI,Roboto,Arial,sans-serif;background:linear-gradient(180deg,#071025 0%,#071422 100%);color:#e6eef8;margin:0;min-height:100vh;display:flex;align-items:flex-start;justify-content:center;padding:28px}
+    .app{width:100%;max-width:1100px;background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));border-radius:12px;padding:18px;box-shadow:0 8px 30px rgba(2,6,23,.6)}
+    header{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+    h1{font-size:18px;margin:0;color:var(--cell)}
+    .controls{margin-left:auto;display:flex;gap:8px}
+    button{background:var(--panel);color:var(--cell);border:1px solid rgba(255,255,255,0.04);padding:8px 12px;border-radius:8px;cursor:pointer}
+    button.primary{background:var(--accent);color:#02203a}
+    .wrap{display:flex;gap:18px}
+    .left{min-width:240px}
+
+    .board-wrap{display:flex;align-items:flex-start;gap:8px;padding:8px;background:rgba(255,255,255,0.01);border-radius:10px}
+    .clues-top{display:grid;grid-auto-flow:column;gap:2px}
+
+    .grid{display:grid;background:transparent;border-radius:6px}
+    .cell{width:36px;height:36px;border:1px solid rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;user-select:none;font-weight:700}
+    .cell.empty{background:transparent}
+    .cell.unknown{background:transparent}
+    .cell.filled{background:var(--filled);border-color:rgba(255,255,255,0.06);}
+    .cell.cross::after{content:'✕';color:var(--cross);font-size:18px}
+
+    .clues{display:flex;flex-direction:column;gap:2px;margin-right:6px}
+    .clue-row{display:flex;flex-direction:row-reverse;gap:6px;min-height:36px;align-items:center}
+    .clue-col{display:flex;flex-direction:column;gap:2px;align-items:center;justify-content:center}
+    .clue{font-size:12px;color:#cfe6ff;padding:2px}
+
+    .small{font-size:13px;color:#9fb6d9}
+    .footer{margin-top:12px;color:#9fb6d9;font-size:13px}
+
+    .options{display:flex;flex-direction:column;gap:8px}
+    label{font-size:13px;color:#cfe6ff}
+    input[type=number]{width:72px;padding:6px;border-radius:8px;border:none;background:#071022;color:var(--cell)}
+
+    @media (max-width:820px){.wrap{flex-direction:column}.left{width:100%}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Нонограммы — интерактив (JS)</h1>
+      <div class="controls">
+        <button id="btn-sample">Загрузить пример</button>
+        <button id="btn-random">Случайный</button>
+        <button id="btn-check" class="primary">Проверить</button>
+        <button id="btn-solve">Показать решение</button>
+      </div>
+    </header>
+
+    <div class="wrap">
+      <div class="left">
+        <div class="options">
+          <div><label>Размер (строки × столбцы)</label></div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="rows" type="number" min="5" max="25" value="5"> ×
+            <input id="cols" type="number" min="5" max="25" value="5">
+            <button id="btn-resize">Применить</button>
+          </div>
+          <div class="small">Клики: левый — закрасить/стереть, правый — пометить крестиком (контекстное меню выключено).</div>
+        </div>
+
+        <div style="margin-top:14px;padding:8px;background:rgba(255,255,255,0.01);border-radius:8px">
+          <div class="small">Подсказки вычисляются автоматически из внутренней матрицы решения. Нажми "Случайный" для генерации новой задачи или "Загрузить пример".</div>
+        </div>
+
+      </div>
+
+      <div class="board-wrap" id="board-area">
+        <!-- left clues + grid + top clues -->
+        <div id="left-clues" class="clues"></div>
+        <div style="display:flex;flex-direction:column">
+          <div id="top-clues" style="display:flex;align-items:flex-end;height:72px;margin-bottom:6px"></div>
+          <div id="grid-container"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">Подсказка: можно менять размер и генерировать — проверка сравнивает с текущим решением.</div>
+  </div>
+
+<script>
+(function(){
+  // State
+  let rows = 5, cols = 5;
+  let solution = []; // boolean matrix with true = filled
+  let user = []; // -1 unknown, 0 empty, 1 filled
+
+  const sample = [
+    [0,1,0,1,0],
+    [1,1,1,1,1],
+    [1,1,1,1,1],
+    [0,1,1,1,0],
+    [0,0,1,0,0]
+  ];
+
+  // Utils
+  function createEmptyMatrix(r,c,fill=false){
+    return Array.from({length:r},()=>Array.from({length:c},()=>fill));
+  }
+  function createUserEmpty(r,c){
+    return Array.from({length:r},()=>Array.from({length:c},()=>-1));
+  }
+
+  function computeCluesFromGrid(mat){
+    const r = mat.length, c = mat[0].length;
+    const rowsClues = [];
+    const colsClues = [];
+    for(let i=0;i<r;i++){
+      const arr = [];
+      let cnt=0;
+      for(let j=0;j<c;j++){
+        if(mat[i][j]) cnt++; else { if(cnt>0){arr.push(cnt); cnt=0} }
+      }
+      if(cnt>0) arr.push(cnt);
+      rowsClues.push(arr.length?arr:[0]);
+    }
+    for(let j=0;j<c;j++){
+      const arr=[]; let cnt=0;
+      for(let i=0;i<r;i++){
+        if(mat[i][j]) cnt++; else { if(cnt>0){arr.push(cnt); cnt=0} }
+      }
+      if(cnt>0) arr.push(cnt);
+      colsClues.push(arr.length?arr:[0]);
+    }
+    return {rows:rowsClues, cols:colsClues};
+  }
+
+  // Rendering
+  const leftCluesEl = document.getElementById('left-clues');
+  const topCluesEl = document.getElementById('top-clues');
+  const gridContainer = document.getElementById('grid-container');
+
+  function render(){
+    leftCluesEl.innerHTML=''; topCluesEl.innerHTML=''; gridContainer.innerHTML='';
+    // compute clues
+    const {rows: rclues, cols: cclues} = computeCluesFromGrid(solution);
+
+    // top clues area: we need to compute max column clue height
+    const maxTop = Math.max(...cclues.map(a=>a.length));
+    const maxLeft = Math.max(...rclues.map(a=>a.length));
+
+    // top clues grid
+    const topGrid = document.createElement('div');
+    topGrid.style.display='grid';
+    topGrid.style.gridTemplateColumns = `${maxLeft*36 + 6}px ` + `repeat(${cols},36px)`;
+    topGrid.style.alignItems='end';
+    topGrid.style.gap='6px';
+
+    // empty corner
+    const corner = document.createElement('div');
+    corner.style.height = (maxTop*18+6)+'px';
+    topCluesEl.appendChild(document.createElement('div'));
+
+    // build top clues as columns of numbers stacked bottom-up
+    const cluesColsWrap = document.createElement('div');
+    cluesColsWrap.style.display='grid';
+    cluesColsWrap.style.gridTemplateColumns = `repeat(${cols},36px)`;
+    cluesColsWrap.style.gap='6px';
+
+    for(let j=0;j<cols;j++){
+      const colWrap = document.createElement('div');
+      colWrap.style.display='flex';
+      colWrap.style.flexDirection='column';
+      colWrap.style.justifyContent='flex-end';
+      colWrap.style.minHeight=(maxTop*18+6)+'px';
+      colWrap.style.alignItems='center';
+      const nums = cclues[j];
+      const pad = Array(maxTop - nums.length).fill('');
+      pad.concat(nums).forEach(n=>{
+        const el = document.createElement('div'); el.className='clue'; el.textContent = n? n : '';
+        colWrap.appendChild(el);
+      });
+      cluesColsWrap.appendChild(colWrap);
+    }
+    topCluesEl.appendChild(cluesColsWrap);
+
+    // left clues
+    for(let i=0;i<rows;i++){
+      const rowWrap = document.createElement('div');
+      rowWrap.className='clue-row';
+      const nums = rclues[i];
+      const pad = Array(maxLeft - nums.length).fill('');
+      pad.concat(nums).forEach(n=>{
+        const el = document.createElement('div'); el.className='clue'; el.textContent = n? n : '';
+        rowWrap.appendChild(el);
+      });
+      leftCluesEl.appendChild(rowWrap);
+    }
+
+    // grid
+    const grid = document.createElement('div');
+    grid.className='grid';
+    grid.style.gridTemplateColumns = `repeat(${cols},36px)`;
+    grid.style.gridTemplateRows = `repeat(${rows},36px)`;
+    grid.style.gap = '0';
+
+    for(let i=0;i<rows;i++){
+      for(let j=0;j<cols;j++){
+        const cell = document.createElement('div');
+        cell.className = 'cell unknown';
+        cell.dataset.r = i; cell.dataset.c = j;
+        updateCellElement(cell,i,j);
+        cell.oncontextmenu = e=>{e.preventDefault(); toggleCross(i,j);};
+        cell.onclick = e=>{ toggleFill(i,j); };
+        grid.appendChild(cell);
+      }
+    }
+
+    gridContainer.appendChild(grid);
+  }
+
+  function updateCellElement(el,i,j){
+    const val = user[i][j];
+    el.classList.remove('filled','cross','unknown');
+    if(val===1) el.classList.add('filled');
+    else if(val===0) el.classList.add('cross');
+    else el.classList.add('unknown');
+  }
+
+  function toggleFill(i,j){
+    user[i][j] = user[i][j]===1? -1 : 1;
+    refreshGridCell(i,j);
+  }
+  function toggleCross(i,j){
+    user[i][j] = user[i][j]===0? -1 : 0;
+    refreshGridCell(i,j);
+  }
+  function refreshGridCell(i,j){
+    const selector = `.cell[data-r='${i}'][data-c='${j}']`;
+    const el = document.querySelector(selector);
+    if(el) updateCellElement(el,i,j);
+  }
+
+  // Buttons and actions
+  document.getElementById('btn-sample').onclick = ()=>{
+    rows = sample.length; cols = sample[0].length;
+    solution = sample.map(r=>r.map(v=>!!v));
+    user = createUserEmpty(rows,cols);
+    document.getElementById('rows').value = rows; document.getElementById('cols').value = cols;
+    render();
+  };
+
+  function randomPuzzle(r,c,density=0.45){
+    // generate symmetric-ish pattern for nicer puzzles
+    const mat = createEmptyMatrix(r,c,false);
+    for(let i=0;i<r;i++){
+      for(let j=0;j<Math.ceil(c/2);j++){
+        const v = Math.random() < density ? 1 : 0;
+        mat[i][j] = !!v; mat[i][c-1-j] = !!v;
+      }
+    }
+    return mat;
+  }
+
+  document.getElementById('btn-random').onclick = ()=>{
+    const r = parseInt(document.getElementById('rows').value,10) || 10;
+    const c = parseInt(document.getElementById('cols').value,10) || 10;
+    rows = Math.max(5,Math.min(25,r)); cols = Math.max(5,Math.min(25,c));
+    solution = randomPuzzle(rows,cols, Math.random()*0.25 + 0.35);
+    user = createUserEmpty(rows,cols);
+    render();
+  };
+
+  document.getElementById('btn-resize').onclick = ()=>{
+    const r = parseInt(document.getElementById('rows').value,10) || rows;
+    const c = parseInt(document.getElementById('cols').value,10) || cols;
+    rows = Math.max(5,Math.min(25,r)); cols = Math.max(5,Math.min(25,c));
+    // keep current solution if sizes equal, otherwise reset to random
+    solution = randomPuzzle(rows,cols,0.4);
+    user = createUserEmpty(rows,cols);
+    render();
+  };
+
+  document.getElementById('btn-check').onclick = ()=>{
+    const mistakes = []; let allFilled=true;
+    for(let i=0;i<rows;i++){
+      for(let j=0;j<cols;j++){
+        const sol = solution[i][j] ? 1 : 0;
+        const u = user[i][j]===1?1:0; // treat unknown/cross as empty
+        if(u!==sol) mistakes.push([i,j]);
+        if(user[i][j]!==1 && solution[i][j]) allFilled=false;
+      }
+    }
+    if(mistakes.length===0){ alert('Верно! Решение совпадает.'); }
+    else{ alert('Есть ошибки: '+mistakes.length+' клеток. Используй "Показать решение", чтобы увидеть ответ.'); }
+  };
+
+  document.getElementById('btn-solve').onclick = ()=>{
+    // fill user's grid with solution (visual aid)
+    user = solution.map(row=>row.map(v=> v?1: -1 ));
+    render();
+  };
+
+  // Initialize with sample
+  (function init(){ solution = sample.map(r=>r.map(v=>!!v)); user = createUserEmpty(rows,cols); render(); })();
+
+})();
+</script>
+</body>
+</html>
